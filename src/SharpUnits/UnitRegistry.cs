@@ -56,6 +56,87 @@ public sealed class UnitRegistry
             ? unit
             : throw new KeyNotFoundException($"Unknown unit: {symbol}");
 
+    /// <summary>Suggests the closest known unit symbol or SI-prefixed symbol for an unrecognized token, or <see langword="null"/> if none is close.</summary>
+    public string? SuggestSymbol(string? unknown)
+    {
+        if (string.IsNullOrWhiteSpace(unknown) || unknown.Length > 32) return null;
+        string trimmed = unknown.Trim();
+
+        // 1. Exact case-insensitive match against primary symbols or aliases (e.g., "hz" -> "Hz", "ohm" -> "Ohm")
+        foreach (string key in units.Keys)
+            if (string.Equals(key, trimmed, StringComparison.OrdinalIgnoreCase)) return key;
+        foreach (string key in aliases.Keys)
+            if (string.Equals(key, trimmed, StringComparison.OrdinalIgnoreCase)) return key;
+
+        // 2. Match on prefix + base: prefer exact-case prefix match first (e.g., "mv" -> "mV" over "MV", "nf" -> "nF"), then case-insensitive prefix (e.g., "mhz" -> "MHz")
+        if (trimmed.Length >= 2)
+        {
+            string p1 = trimmed[..1];
+            string b1 = trimmed[1..];
+            string? fallbackPrefixMatch = null;
+            foreach (var prefix in SiPrefixCatalog.All)
+            {
+                bool exactPrefix = string.Equals(prefix.Symbol, p1, StringComparison.Ordinal);
+                if (!exactPrefix && !string.Equals(prefix.Symbol, p1, StringComparison.OrdinalIgnoreCase)) continue;
+                string? matchedBase = null;
+                foreach (var kv in units)
+                {
+                    if (kv.Value.AllowPrefixes && string.Equals(kv.Key, b1, StringComparison.OrdinalIgnoreCase))
+                    { matchedBase = kv.Key; break; }
+                }
+                if (matchedBase is null)
+                {
+                    foreach (var kv in aliases)
+                    {
+                        if (kv.Value.AllowPrefixes && string.Equals(kv.Key, b1, StringComparison.OrdinalIgnoreCase))
+                        { matchedBase = kv.Key; break; }
+                    }
+                }
+                if (matchedBase is not null)
+                {
+                    if (exactPrefix) return prefix.Symbol + matchedBase;
+                    fallbackPrefixMatch ??= prefix.Symbol + matchedBase;
+                }
+            }
+            if (fallbackPrefixMatch is not null) return fallbackPrefixMatch;
+        }
+
+        // 3. Small Levenshtein distance against primary symbols and aliases
+        string? best = null;
+        int bestDist = 3;
+        string lower = trimmed.ToLowerInvariant();
+        foreach (string key in units.Keys)
+        {
+            int d = Levenshtein(lower, key.ToLowerInvariant());
+            if (d < bestDist) { bestDist = d; best = key; }
+        }
+        foreach (string key in aliases.Keys)
+        {
+            int d = Levenshtein(lower, key.ToLowerInvariant());
+            if (d < bestDist) { bestDist = d; best = key; }
+        }
+        return best;
+    }
+
+    private static int Levenshtein(string a, string b)
+    {
+        if (Math.Abs(a.Length - b.Length) > 2) return 99;
+        int[,] dp = new int[a.Length + 1, b.Length + 1];
+        for (int i = 0; i <= a.Length; i++) dp[i, 0] = i;
+        for (int j = 0; j <= b.Length; j++) dp[0, j] = j;
+        for (int i = 1; i <= a.Length; i++)
+        {
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                dp[i, j] = Math.Min(
+                    Math.Min(dp[i - 1, j] + 1, dp[i, j - 1] + 1),
+                    dp[i - 1, j - 1] + cost);
+            }
+        }
+        return dp[a.Length, b.Length];
+    }
+
     /// <summary>Converts between dimensionally compatible registered units.</summary>
     public double Convert(double value, string from, string to)
     {

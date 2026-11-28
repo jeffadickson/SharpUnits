@@ -125,15 +125,80 @@ public sealed class PropertyAndFuzzInvariantTests
 
         // Deterministic fuzzing of random strings must never throw unexpected exceptions or hang
         var rng = new Random(42);
-        const string alphabet = "VmAΩkHz/^*()·1234567890-+.°CF µ²⁻¹\t ";
-        for (int i = 0; i < 300; i++)
+        const string alphabet = "VmAΩkHz/^*()·1234567890-+.°CF µ²⁻¹\t ±%eE\0\r\n";
+        for (int i = 0; i < 5_000; i++)
         {
-            int len = rng.Next(0, 40);
+            int len = rng.Next(0, 48);
             var chars = new char[len];
             for (int j = 0; j < len; j++) chars[j] = alphabet[rng.Next(alphabet.Length)];
             string candidate = new(chars);
             _ = UnitEnvironment.Standard.TryResolveUnit(candidate, out _);
             _ = UnitEnvironment.Standard.TryParseQuantity(candidate, out _);
+            _ = UnitEnvironment.Standard.TryParseRange(candidate, out _, out _);
+        }
+    }
+
+    [Fact]
+    public void CompactQuantitiesRangesTolerancesAndAdversarialCorpusBehaveDeterministically()
+    {
+        // Compact no-space electrical & engineering literals
+        Assert.Equal(2.5, Quantity.Parse("2.5V").SiValue, 12);
+        Assert.Equal(0.0025, Quantity.Parse("2.5mA").SiValue, 12);
+        Assert.Equal(100e-9, Quantity.Parse("100nF").SiValue, 15);
+        Assert.Equal(50.0, Quantity.Parse("50Ohm").SiValue, 12);
+        Assert.Equal(44e6, Quantity.Parse("44MHz").SiValue, 6);
+        Assert.Equal(10e-9, Quantity.Parse("10ns").SiValue, 15);
+        Assert.Equal(2.54e-3, Quantity.Parse("2.54mm").SiValue, 12);
+
+        // Explicit range
+        var rail = QuantityRangeParser.Parse("2.7V..3.3V");
+        Assert.Equal(3.0, rail.Nominal.SiValue, 12);
+        Assert.Equal(2.7, rail.Min.SiValue, 12);
+        Assert.Equal(3.3, rail.Max.SiValue, 12);
+        Assert.Equal(10.0, rail.TolerancePercent, 9);
+        Assert.True(rail.Contains(Quantity.Parse("3.0V")));
+        Assert.False(rail.Contains(Quantity.Parse("3.6V")));
+        Assert.False(rail.Contains(Quantity.Parse("3.0A")));
+
+        // Negative-to-positive absolute max range
+        var absMax = QuantityRangeParser.Parse("-0.3V..3.6V");
+        Assert.Equal(-0.3, absMax.Min.SiValue, 12);
+        Assert.Equal(3.6, absMax.Max.SiValue, 12);
+        Assert.True(absMax.Overlaps(rail));
+
+        // Percentage tolerance (+/-, ±, +-)
+        var pct1 = QuantityRangeParser.Parse("2.5V +/- 5%");
+        Assert.Equal(2.375, pct1.Min.SiValue, 12);
+        Assert.Equal(2.625, pct1.Max.SiValue, 12);
+        Assert.Equal(5.0, pct1.TolerancePercent, 12);
+
+        var pct2 = QuantityRangeParser.Parse("10kOhm ± 1%");
+        Assert.Equal(9900.0, pct2.Min.SiValue, 9);
+        Assert.Equal(10100.0, pct2.Max.SiValue, 9);
+
+        // Absolute unit tolerance (cross-prefix same dimension)
+        var absTol = QuantityRangeParser.Parse("3.3V +- 100mV");
+        Assert.Equal(3.2, absTol.Min.SiValue, 12);
+        Assert.Equal(3.4, absTol.Max.SiValue, 12);
+
+        // Typo suggestion in error message
+        var ex = Assert.Throws<KeyNotFoundException>(() => Quantity.Parse("2.5mv"));
+        Assert.Contains("mV", ex.Message);
+
+        // Adversarial malformed corpus must never throw from TryParse and must reject cleanly
+        string?[] adversarial =
+        [
+            null, "", "   ", "\0", "2.5\0V", "2.5V\r\n", new string('9', 400) + "V",
+            "NaNV", "InfinityV", "-InfinityA", "1e309V", "1e308V +/- 1e308V",
+            "5V..2V", "5V..10mA", "2.7V..3.3V..4.0V", "2.5V +/- -5%", "2.5V +/- 150%",
+            "2.5V +/- 10mA", "2.5V +/- ", "+/- 5%", "..3.3V", "2.7V..",
+            "2.5blarg", "((((((((((V", "1.2.3V", "e10V", "--5V", "2.5V ± NaN%"
+        ];
+        foreach (string? bad in adversarial)
+        {
+            Assert.False(QuantityRangeParser.TryParse(bad, out _, out string? err), $"Expected failure for '{bad}'");
+            Assert.False(string.IsNullOrWhiteSpace(err));
+            Assert.False(Quantity.TryParse(bad, UnitRegistry.Standard, out _), $"Expected Quantity.TryParse failure for '{bad}'");
         }
     }
 }

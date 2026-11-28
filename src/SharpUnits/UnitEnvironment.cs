@@ -126,6 +126,14 @@ public sealed class UnitEnvironment
     public bool TryParseQuantity(string? text, out Quantity quantity) =>
         Quantity.TryParse(text, Registry, out quantity);
 
+    /// <summary>Parses a physical quantity range or tolerance string (e.g. <c>"2.7V..3.3V"</c> or <c>"2.5V +/- 5%"</c>).</summary>
+    public QuantityRange ParseRange(string text, double defaultTolerancePercent = 0.0) =>
+        QuantityRangeParser.Parse(text, Registry, defaultTolerancePercent);
+
+    /// <summary>Attempts to parse a physical quantity range or tolerance string without throwing.</summary>
+    public bool TryParseRange(string? text, out QuantityRange range, out string? error, double defaultTolerancePercent = 0.0) =>
+        QuantityRangeParser.TryParse(text, out range, out error, Registry, defaultTolerancePercent);
+
     /// <summary>Converts a <see cref="Quantity{T}"/> to a target unit expression.</summary>
     public Quantity<double> Convert(Quantity<double> quantity, string targetUnitExpression) =>
         quantity.In(ResolveUnit(targetUnitExpression));

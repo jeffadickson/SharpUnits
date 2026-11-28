@@ -28,10 +28,21 @@ public sealed class QuantityTextFormat
     public string FormatEngineering(Quantity quantity, string? numberFormat = "G4", IFormatProvider? provider = null, bool asciiOnly = false) =>
         quantity.FormatEngineering(numberFormat, provider, asciiOnly);
 
+    /// <summary>Maximum permitted character length for a parsed quantity literal.</summary>
+    public const int MaxInputLength = 256;
+
     /// <summary>Parses a numeric magnitude and unit symbol or compound unit expression (whitespace between number and unit is optional).</summary>
     public Quantity Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
+        if (text.Length > MaxInputLength)
+            throw new FormatException($"Quantity literal exceeds maximum length ({MaxInputLength} chars).");
+        foreach (char c in text)
+        {
+            if (char.IsControl(c))
+                throw new FormatException("Quantity literal contains control characters.");
+        }
+
         string trimmed = text.Trim();
         if (trimmed.Length == 0) throw new FormatException("Expected '<number> <unit>'.");
 
@@ -56,16 +67,27 @@ public sealed class QuantityTextFormat
         }
 
         if (registry.TryResolve(unitPart, out var singleUnit) && singleUnit is not null)
-            return singleUnit.ToQuantity(value, scale);
+        {
+            var q = singleUnit.ToQuantity(value, scale);
+            if (!double.IsFinite(q.SiValue))
+                throw new FormatException($"Quantity '{text}' overflows finite range.");
+            return q;
+        }
 
         // Fall back to compound unit expressions (e.g. "m/s^2", "V/Hz^(1/2)", "mA*kΩ").
         if (ContainsExpressionOperator(unitPart))
         {
             var expr = expressionParser.Parse(unitPart);
             var compoundUnit = new UnitDefinition(unitPart, expr.Dimension, UnitConversion.Linear(expr.Scale));
-            return compoundUnit.ToQuantity(value, scale);
+            var q = compoundUnit.ToQuantity(value, scale);
+            if (!double.IsFinite(q.SiValue))
+                throw new FormatException($"Quantity '{text}' overflows finite range.");
+            return q;
         }
 
+        string? suggestion = registry.SuggestSymbol(unitPart);
+        if (suggestion is not null)
+            throw new KeyNotFoundException($"Unknown unit: {unitPart} (did you mean '{suggestion}'?)");
         throw new KeyNotFoundException($"Unknown unit: {unitPart}");
     }
 

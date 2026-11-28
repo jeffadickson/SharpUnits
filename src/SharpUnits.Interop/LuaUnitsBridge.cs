@@ -24,6 +24,10 @@ public sealed class LuaUnitsBridge
     /// <summary>Parses a quantity literal (<c>SharpUnits.parse(literal)</c>).</summary>
     public Quantity<double> Parse(string literal) => Environment.ParseQuantity(literal).AsGeneric<double>();
 
+    /// <summary>Parses a physical quantity range or tolerance (<c>SharpUnits.range("2.7V..3.3V")</c> or <c>SharpUnits.tol("2.5V +/- 5%")</c>).</summary>
+    public QuantityRange ParseRange(string literal, double defaultTolerancePercent = 0.0) =>
+        Environment.ParseRange(literal, defaultTolerancePercent);
+
     /// <summary>Creates an affine point (<c>SharpUnits.point(value, unit_expr, origin?)</c>).</summary>
     public QuantityPoint<double> Point(double value, string unitExpression, string? originName = null) =>
         Environment.CreatePoint(value, unitExpression, originName);
